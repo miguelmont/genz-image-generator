@@ -1,0 +1,6 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #FAFAF7; font-family: 'DM Sans', 'Helvetica Neue', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
