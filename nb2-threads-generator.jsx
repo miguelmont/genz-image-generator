@@ -867,6 +867,7 @@ ${charDesc}. Keep all facial features, skin tone, hair color, and hair texture i
 CONTEXT: Young Mexican woman, early-to-mid 20s, upper-middle class, psychology student at Universidad Iberoamericana (Ibero) in Santa Fe, CDMX. Her world includes campus life, studying at cafés, commuting from Condesa/Roma to Santa Fe, brunch with friends, weekend getaways to Valle de Bravo or the beach. The setting should reflect her actual lifestyle — modern apartments, trendy restaurants, upscale neighborhoods, boutique hotels. AVOID stereotypical tourist Mexico: no folksy colonial postcards, no traditional crafts, no folkloric elements. This is contemporary urban Mexico as lived by a young professional-in-training.
 
 POSE: ${pose}
+GAZE: looking directly into the camera, eye contact with the viewer
 OUTFIT: ${outfit}${accPrompt || ""}
 SETTING: ${bg}
 LIGHTING: ${light}
@@ -897,6 +898,7 @@ ${charDesc}. Keep all facial features, skin tone, hair color, and hair texture i
 CONTEXT: Young Mexican woman, upper-middle class. Sensual editorial aesthetic — confident, tasteful, body-positive. NOT sexual, NOT explicit, NOT pornographic. Think Sophie Rain aesthetic, Instagram-safe, editorial lingerie campaign energy. The mood is intimate and empowered, never objectifying. She is in control of her own image.
 
 POSE: ${pose}
+GAZE: looking directly into the camera, eye contact with the viewer
 OUTFIT: ${outfit}${accPrompt || ""}
 SETTING: ${bg}
 LIGHTING: ${light}

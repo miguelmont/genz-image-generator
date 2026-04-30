@@ -6,6 +6,8 @@ const KIE_API_KEY = import.meta.env.VITE_KIE_API_KEY;
 const KIE_MODELS = [
   { id: "nano-banana-2", label: "🍌 Nano Banana 2" },
   { id: "nano-banana-pro", label: "🍌 NB Pro" },
+  { id: "gpt-image-2-text-to-image", label: "GPT Image 2" },
+  { id: "gpt-image-2-image-to-image", label: "GPT Image 2 I2I" },
 ];
 
 const ASPECT_RATIOS = [
@@ -972,6 +974,7 @@ ${charDesc}. Keep all facial features, skin tone, hair color, and hair texture i
 CONTEXT: Young Mexican woman, early-to-mid 20s, upper-middle class, psychology student at Universidad Iberoamericana (Ibero) in Santa Fe, CDMX. Her world includes campus life, studying at cafés, commuting from Condesa/Roma to Santa Fe, brunch with friends, weekend getaways to Valle de Bravo or the beach. The setting should reflect her actual lifestyle — modern apartments, trendy restaurants, upscale neighborhoods, boutique hotels. AVOID stereotypical tourist Mexico: no folksy colonial postcards, no traditional crafts, no folkloric elements. This is contemporary urban Mexico as lived by a young professional-in-training.
 
 POSE: ${pose}
+GAZE: looking directly into the camera, eye contact with the viewer
 OUTFIT: ${outfit}${accPrompt || ""}
 SETTING: ${bg}
 LIGHTING: ${light}
@@ -1002,6 +1005,7 @@ ${charDesc}. Keep all facial features, skin tone, hair color, and hair texture i
 CONTEXT: Young Mexican woman, upper-middle class. Sensual editorial aesthetic — confident, tasteful, body-positive. NOT sexual, NOT explicit, NOT pornographic. Think Sophie Rain aesthetic, Instagram-safe, editorial lingerie campaign energy. The mood is intimate and empowered, never objectifying. She is in control of her own image.
 
 POSE: ${pose}
+GAZE: looking directly into the camera, eye contact with the viewer
 OUTFIT: ${outfit}${accPrompt || ""}
 SETTING: ${bg}
 LIGHTING: ${light}
@@ -1059,6 +1063,7 @@ export default function App() {
   const [kieAspect, setKieAspect] = useState("4:5");
   const [kieRes, setKieRes] = useState("1K");
   const [kieAttachRef, setKieAttachRef] = useState(true);
+  const [refUploadStatus, setRefUploadStatus] = useState(null); // null | "uploading" | { ok: true, url } | { ok: false, msg }
   const [imgJobs, setImgJobs] = useState({}); // { [promptId]: { status, taskId, imageUrl, error, elapsed } }
   const pollRefs = useRef({});
 
@@ -1096,44 +1101,6 @@ export default function App() {
     poll();
   };
 
-  // Upload reference image to temp host and cache URL
-  const refUrlCache = useRef({ base64: null, url: null });
-
-  const uploadRefImage = async () => {
-    // Return cached URL if same image
-    if (refUrlCache.current.base64 === imgBase64 && refUrlCache.current.url) {
-      return refUrlCache.current.url;
-    }
-    try {
-      // Convert base64 to blob
-      const byteChars = atob(imgBase64);
-      const byteArr = new Uint8Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteArr[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([byteArr], { type: imgMime });
-
-      // Upload to catbox.moe (free temp hosting, 1h expiry, CORS-friendly)
-      const formData = new FormData();
-      formData.append("reqtype", "fileupload");
-      formData.append("time", "1h");
-      formData.append("fileToUpload", blob, `ref_${Date.now()}.jpg`);
-
-      const res = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
-        method: "POST",
-        body: formData
-      });
-      const url = await res.text();
-
-      if (url && url.startsWith("http")) {
-        refUrlCache.current = { base64: imgBase64, url: url.trim() };
-        return url.trim();
-      }
-      throw new Error("Upload devolvió respuesta inválida");
-    } catch (err) {
-      console.error("Error uploading ref image:", err);
-      return null;
-    }
-  };
-
   const generateImage = async (prompt, pid) => {
     if (!KIE_API_KEY) {
       updateJob(pid, { status: "error", error: "Falta VITE_KIE_API_KEY en .env" });
@@ -1143,18 +1110,41 @@ export default function App() {
     if (pollRefs.current[pid]) { clearTimeout(pollRefs.current[pid]); delete pollRefs.current[pid]; }
     updateJob(pid, { status: "sending", taskId: null, imageUrl: null, error: null, elapsed: 0 });
     try {
-      // Upload ref image if needed
+      // Upload ref image to get a public URL for KIE.ai
       let imageInput = [];
       if (kieAttachRef && imgBase64) {
-        updateJob(pid, { status: "sending", elapsed: 0 });
-        const refUrl = await uploadRefImage();
-        if (refUrl) {
-          imageInput = [refUrl];
-        } else {
-          console.warn("No se pudo subir la imagen de referencia, continuando sin ella");
+        updateJob(pid, { status: "uploading", elapsed: 0 });
+        setRefUploadStatus("uploading");
+        try {
+          const byteChars = atob(imgBase64);
+          const byteArr = new Uint8Array(byteChars.length);
+          for (let i = 0; i < byteChars.length; i++) byteArr[i] = byteChars.charCodeAt(i);
+          const blob = new Blob([byteArr], { type: imgMime });
+          const form = new FormData();
+          form.append("reqtype", "fileupload");
+          form.append("time", "1h");
+          form.append("fileToUpload", blob, `ref_${Date.now()}.jpg`);
+          const upRes = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
+            method: "POST",
+            body: form
+          });
+          const upText = await upRes.text();
+          if (upText && upText.trim().startsWith("http")) {
+            imageInput = [upText.trim()];
+            setRefUploadStatus({ ok: true, url: upText.trim() });
+          } else {
+            setRefUploadStatus({ ok: false, msg: `Respuesta inesperada: "${upText?.slice(0, 80)}"` });
+            updateJob(pid, { status: "error", error: "No se pudo subir la foto de referencia. Revisa la consola." });
+            return;
+          }
+        } catch (upErr) {
+          setRefUploadStatus({ ok: false, msg: upErr.message });
+          updateJob(pid, { status: "error", error: `Error subiendo foto de referencia: ${upErr.message}` });
+          return;
         }
       }
 
+      console.log("[KIE] imageInput being sent:", imageInput);
       const res = await fetch("https://api.kie.ai/api/v1/jobs/createTask", {
         method: "POST",
         headers: {
@@ -1691,11 +1681,11 @@ Output ONLY the JSON, no markdown, no explanation.` }
             <div style={S.kieRow}>
               <div style={S.kieGroup}>
                 <span style={S.kieLbl}>Modelo</span>
-                <div style={S.kieToggle}>
+                <select value={kieModel} onChange={e => setKieModel(e.target.value)} style={S.modelSelect}>
                   {KIE_MODELS.map(m => (
-                    <button key={m.id} onClick={() => setKieModel(m.id)} style={{ ...S.kieBtn, ...(kieModel === m.id ? S.kieBtnOn : {}) }}>{m.label}</button>
+                    <option key={m.id} value={m.id}>{m.label}</option>
                   ))}
-                </div>
+                </select>
               </div>
               <div style={S.kieGroup}>
                 <span style={S.kieLbl}>Resolución</span>
@@ -1726,6 +1716,15 @@ Output ONLY the JSON, no markdown, no explanation.` }
                 </button>
                 {imgBase64 && kieAttachRef && (
                   <span style={{ fontSize: 9.5, color: "#27ae60", marginTop: 3, display: "block" }}>Se enviará como referencia para mantener identidad</span>
+                )}
+                {refUploadStatus === "uploading" && (
+                  <span style={{ fontSize: 9.5, color: "#f39c12", marginTop: 3, display: "block" }}>⏳ Subiendo foto...</span>
+                )}
+                {refUploadStatus?.ok === true && (
+                  <span style={{ fontSize: 9.5, color: "#27ae60", marginTop: 3, display: "block" }}>✓ Foto subida — enviada a KIE.ai</span>
+                )}
+                {refUploadStatus?.ok === false && (
+                  <span style={{ fontSize: 9.5, color: "#D63031", marginTop: 3, display: "block" }}>✗ Error: {refUploadStatus.msg}</span>
                 )}
               </div>
             </div>
@@ -1828,14 +1827,14 @@ Output ONLY the JSON, no markdown, no explanation.` }
                               disabled={!KIE_API_KEY}
                             >
                               🎨 {job?.status === "done" ? "Generar otra" : "Generar imagen"}
-                              <span style={S.kieGenSub}>{kieModel === "nano-banana-2" ? "NB2" : "NB Pro"} • {kieRes} • {kieAspect}{kieAttachRef && imgBase64 ? " • 📌 ref" : ""}</span>
+                              <span style={S.kieGenSub}>{KIE_MODELS.find(m => m.id === kieModel)?.label ?? kieModel} • {kieRes} • {kieAspect}{kieAttachRef && imgBase64 ? " • 📌 ref" : ""}</span>
                             </button>
                           )}
-                          {(job?.status === "sending" || job?.status === "polling") && (
+                          {(job?.status === "uploading" || job?.status === "sending" || job?.status === "polling") && (
                             <div style={S.kieLoading}>
                               <div style={S.kieSpinner} />
                               <span style={S.kieLoadText}>
-                                {job.status === "sending" ? "Enviando a KIE AI..." : `Generando imagen... ${job.elapsed || 0}s`}
+                                {job.status === "uploading" ? "Subiendo foto de referencia..." : job.status === "sending" ? "Enviando a KIE AI..." : `Generando imagen... ${job.elapsed || 0}s`}
                               </span>
                               <span style={S.kieLoadSub}>{kieModel} • {kieAspect}</span>
                             </div>
